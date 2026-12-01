@@ -27,7 +27,7 @@ export function App() {
   const [currentEventId, setCurrentEventId] = useState('');
   const [activeTab, setActiveTab] = useState('sheet'); // 'sheet' | 'settle' | 'charts' | 'flow'
   const [isDarkMode, setIsDarkMode] = useState(false);
-  const [isCloudConnected, setIsCloudConnected] = useState(false);
+  const [cloudStatus, setCloudStatus] = useState(() => dataService.getCloudStatus());
   const [loading, setLoading] = useState(true);
 
   const quickAddInputRef = useRef(null);
@@ -76,7 +76,7 @@ export function App() {
     try {
       const loadedEvents = await dataService.getEvents();
       setEvents(loadedEvents);
-      setIsCloudConnected(dataService.isCloudConnected());
+      setCloudStatus(dataService.getCloudStatus());
       if (loadedEvents.length > 0 && !currentEventId) {
         setCurrentEventId(loadedEvents[0].id);
       }
@@ -85,6 +85,21 @@ export function App() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleSyncLocalToCloud = async () => {
+    const result = await dataService.syncLocalToCloud({ includeAllLocal: true });
+    if (result?.events?.length > 0) {
+      setEvents(result.events);
+      setCurrentEventId(result.events[0].id);
+    }
+    setCloudStatus(dataService.getCloudStatus());
+    showToast(
+      result?.uploaded > 0
+        ? `Synced ${result.uploaded} local event(s) to Supabase Cloud!`
+        : 'All events already synced with Cloud!'
+    );
+    return result;
   };
 
   useEffect(() => {
@@ -123,6 +138,7 @@ export function App() {
     const newEvt = await dataService.createEvent(eventData);
     setEvents(prev => [newEvt, ...prev]);
     setCurrentEventId(newEvt.id);
+    setCloudStatus(dataService.getCloudStatus());
   };
 
   const handleUpdateEvent = async (eventId, patch) => {
@@ -151,6 +167,7 @@ export function App() {
       }
       return evt;
     }));
+    setCloudStatus(dataService.getCloudStatus());
     showToast(`Added "${added.name}" to group`);
   };
 
@@ -239,6 +256,7 @@ export function App() {
       }
       return evt;
     }));
+    setCloudStatus(dataService.getCloudStatus());
     showToast(`Saved "${added.title}" (${formatCurrency(added.amount, currentEvent.currency)})`);
     return added;
   };
@@ -339,7 +357,8 @@ export function App() {
         onOpenEventsList={() => setIsEventListOpen(true)}
         onOpenSupabaseConfig={() => setIsSupabaseConfigOpen(true)}
         onOpenReport={() => setIsReportOpen(true)}
-        isCloudConnected={isCloudConnected}
+        isCloudConnected={cloudStatus?.mode === 'cloud'}
+        cloudStatus={cloudStatus}
         isDarkMode={isDarkMode}
         onToggleDarkMode={toggleDarkMode}
         onResetDemo={handleResetDemo}
@@ -482,7 +501,13 @@ export function App() {
               className="hover:underline flex items-center gap-1"
             >
               <Database className="w-3 h-3" />
-              <span>{isCloudConnected ? 'Cloud Supabase' : 'Offline Mode'}</span>
+              <span>
+                {cloudStatus?.mode === 'cloud'
+                  ? 'Cloud Supabase'
+                  : cloudStatus?.mode === 'error'
+                  ? 'Sync Error'
+                  : 'Offline Mode'}
+              </span>
             </button>
             <span>•</span>
             <button
@@ -528,11 +553,12 @@ export function App() {
       <SupabaseConfigModal
         isOpen={isSupabaseConfigOpen}
         onClose={() => setIsSupabaseConfigOpen(false)}
-        isCloudConnected={isCloudConnected}
+        cloudStatus={cloudStatus}
         onConfigUpdated={() => {
-          setIsCloudConnected(dataService.isCloudConnected());
+          setCloudStatus(dataService.getCloudStatus());
           loadData();
         }}
+        onSyncLocalToCloud={handleSyncLocalToCloud}
       />
 
       {/* PDF Financial Report Modal */}
