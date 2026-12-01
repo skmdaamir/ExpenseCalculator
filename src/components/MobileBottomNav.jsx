@@ -1,38 +1,38 @@
 import React from 'react';
-import { 
-  PieChart, 
-  Receipt, 
-  GitFork, 
-  CheckCircle2, 
-  Plus, 
-  FileText 
+import {
+  Table,
+  PieChart,
+  GitFork,
+  CheckCircle2,
+  Plus,
+  FileText
 } from 'lucide-react';
 
 export const MobileBottomNav = ({
   activeTab,
   onTabChange,
-  onOpenAddTransaction,
+  onQuickAddAction,
   onOpenReport,
   transactionCount = 0,
   settlementCount = 0
 }) => {
   const navItems = [
-    { id: 'overview', label: 'Overview', icon: PieChart },
-    { id: 'expenses', label: 'Expenses', icon: Receipt, badge: transactionCount },
-    { id: 'flow', label: 'Flow', icon: GitFork },
+    { id: 'sheet', label: 'Sheet', icon: Table, badge: transactionCount },
     { id: 'settle', label: 'Settle', icon: CheckCircle2, badge: settlementCount, badgeColor: 'bg-rose-500' },
+    { id: 'charts', label: 'Charts', icon: PieChart },
+    { id: 'flow', label: 'Flow', icon: GitFork },
   ];
 
   return (
     <>
-      {/* Floating Action Button (FAB) - Elevated for quick thumb access */}
+      {/* Floating Action Button (FAB) - Jumps directly to Quick Add Row */}
       <div className="md:hidden fixed bottom-20 right-4 z-40">
         <button
-          onClick={onOpenAddTransaction}
-          title="Add Expense or Item"
+          onClick={onQuickAddAction}
+          title="Quick Add Expense"
           className="w-14 h-14 rounded-full bg-gradient-to-tr from-brand-600 to-teal-500 text-white shadow-xl shadow-brand-500/40 flex items-center justify-center active:scale-95 transition-transform"
         >
-          <Plus className="w-7 h-7" />
+          <Plus className="w-6 h-6" />
         </button>
       </div>
 
@@ -77,7 +77,7 @@ export const MobileBottomNav = ({
             className="flex flex-col items-center justify-center py-1 text-slate-500 dark:text-slate-400 hover:text-brand-600 dark:hover:text-brand-400 transition-colors"
           >
             <FileText className="w-5 h-5 text-indigo-500" />
-            <span className="text-[10px] mt-1 tracking-tight font-medium">PDF Report</span>
+            <span className="text-[10px] mt-1 tracking-tight font-medium">PDF</span>
           </button>
         </div>
       </nav>

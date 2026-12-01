@@ -1,24 +1,13 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { 
-  Plus, 
-  Users, 
-  Layers, 
-  GitFork, 
-  CheckCircle2, 
-  ShoppingBag, 
-  PieChart,
-  HardDrive,
-  Database,
-  Coins
-} from 'lucide-react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { motion } from 'framer-motion';
+import { Layers, Database, Coins } from 'lucide-react';
 
 import { Navbar } from './components/Navbar';
 import { EventHeader } from './components/EventHeader';
 import { AnalyticsCards } from './components/AnalyticsCards';
 import { AnalyticsCharts } from './components/AnalyticsCharts';
 import { MoneyFlowGraph } from './components/MoneyFlowGraph';
-import { ExpenseTracker } from './components/ExpenseTracker';
+import { ExcelSheetView } from './components/ExcelSheetView';
 import { SettlementView } from './components/SettlementView';
 
 import { TransactionModal } from './components/TransactionModal';
@@ -34,10 +23,12 @@ import { calculateEventFinances } from './utils/settlementEngine';
 export function App() {
   const [events, setEvents] = useState([]);
   const [currentEventId, setCurrentEventId] = useState('');
-  const [activeTab, setActiveTab] = useState('overview'); // 'overview', 'expenses', 'flow', 'settle'
+  const [activeTab, setActiveTab] = useState('sheet'); // 'sheet' | 'settle' | 'charts' | 'flow'
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [isCloudConnected, setIsCloudConnected] = useState(false);
   const [loading, setLoading] = useState(true);
+
+  const quickAddInputRef = useRef(null);
 
   // Modals state
   const [isAddTxOpen, setIsAddTxOpen] = useState(false);
@@ -51,7 +42,7 @@ export function App() {
     const savedTheme = localStorage.getItem('poolsplit_theme');
     const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
     const shouldBeDark = savedTheme ? savedTheme === 'dark' : prefersDark;
-    
+
     setIsDarkMode(shouldBeDark);
     if (shouldBeDark) {
       document.documentElement.classList.add('dark');
@@ -177,13 +168,44 @@ export function App() {
   };
 
   const handleAddTransaction = async (txData) => {
-    if (!currentEvent) return;
+    if (!currentEvent) return null;
     const added = await dataService.addTransaction(currentEvent.id, txData);
     setEvents(prev => prev.map(evt => {
       if (evt.id === currentEvent.id) {
         return {
           ...evt,
           transactions: [added, ...(evt.transactions || [])]
+        };
+      }
+      return evt;
+    }));
+    return added;
+  };
+
+  const handleUpdateTransaction = async (txId, patch) => {
+    if (!currentEvent) return;
+    const updatedTx = await dataService.updateTransaction(currentEvent.id, txId, patch);
+    setEvents(prev => prev.map(evt => {
+      if (evt.id === currentEvent.id) {
+        return {
+          ...evt,
+          transactions: (evt.transactions || []).map(t =>
+            t.id === txId ? (updatedTx || { ...t, ...patch, splits: [] }) : t
+          )
+        };
+      }
+      return evt;
+    }));
+  };
+
+  const handleBulkImport = async (txList) => {
+    if (!currentEvent || !txList?.length) return;
+    const addedList = await dataService.bulkAddTransactions(currentEvent.id, txList);
+    setEvents(prev => prev.map(evt => {
+      if (evt.id === currentEvent.id) {
+        return {
+          ...evt,
+          transactions: [...addedList.slice().reverse(), ...(evt.transactions || [])]
         };
       }
       return evt;
@@ -212,9 +234,19 @@ export function App() {
     }
   };
 
+  const handleMobileQuickAdd = () => {
+    setActiveTab('sheet');
+    setTimeout(() => {
+      if (quickAddInputRef.current) {
+        quickAddInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        quickAddInputRef.current.focus();
+      }
+    }, 80);
+  };
+
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col font-sans transition-colors duration-200">
-      
+
       {/* Top Navbar */}
       <Navbar
         events={events}
@@ -232,9 +264,9 @@ export function App() {
 
       {/* Main Content Area */}
       {currentEvent ? (
-        <main className="flex-1 pb-28 md:pb-16">
-          
-          {/* Event Header Banner & Tab Switcher */}
+        <main className="flex-1 pb-28 md:pb-12">
+
+          {/* Compact Event Header Banner & Tab Switcher */}
           <EventHeader
             event={currentEvent}
             participants={currentEvent.participants || []}
@@ -243,85 +275,52 @@ export function App() {
             onOpenAddTransaction={() => setIsAddTxOpen(true)}
             onOpenParticipants={() => setIsParticipantsOpen(true)}
             onOpenReport={() => setIsReportOpen(true)}
+            settlementCount={finances?.settlements?.length || 0}
           />
 
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6">
-            
-            {/* Always show high-level summary cards */}
+          <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 pt-4">
+
+            {/* Compact KPI Summary Strip */}
             {finances && (
               <AnalyticsCards
                 finances={finances}
                 currency={currentEvent.currency || 'INR'}
-                onSwitchTab={setActiveTab}
               />
             )}
 
-            {/* Tab 1: Overview & Analytics */}
-            {activeTab === 'overview' && finances && (
+            {/* Tab 1 (Default): Unified Excel-Style Sheet Workspace */}
+            {activeTab === 'sheet' && finances && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                transition={{ duration: 0.2 }}
-                className="space-y-6"
+                transition={{ duration: 0.15 }}
               >
-                <AnalyticsCharts
-                  finances={finances}
-                  currency={currentEvent.currency || 'INR'}
-                />
-
-                {/* Quick Itemized List Preview */}
-                <ExpenseTracker
-                  event={currentEvent}
-                  transactions={currentEvent.transactions || []}
-                  participants={currentEvent.participants || []}
-                  currency={currentEvent.currency || 'INR'}
-                  onOpenAddTransaction={() => setIsAddTxOpen(true)}
-                  onDeleteTransaction={handleDeleteTransaction}
-                />
-              </motion.div>
-            )}
-
-            {/* Tab 2: Itemized Expenses & Gifts */}
-            {activeTab === 'expenses' && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.2 }}
-              >
-                <ExpenseTracker
-                  event={currentEvent}
-                  transactions={currentEvent.transactions || []}
-                  participants={currentEvent.participants || []}
-                  currency={currentEvent.currency || 'INR'}
-                  onOpenAddTransaction={() => setIsAddTxOpen(true)}
-                  onDeleteTransaction={handleDeleteTransaction}
-                />
-              </motion.div>
-            )}
-
-            {/* Tab 3: Interactive Money Flow Graph */}
-            {activeTab === 'flow' && finances && (
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                transition={{ duration: 0.2 }}
-              >
-                <MoneyFlowGraph
+                <ExcelSheetView
                   event={currentEvent}
                   participants={currentEvent.participants || []}
                   transactions={currentEvent.transactions || []}
                   finances={finances}
                   currency={currentEvent.currency || 'INR'}
+                  quickAddInputRef={quickAddInputRef}
+                  onAddTransaction={handleAddTransaction}
+                  onUpdateTransaction={handleUpdateTransaction}
+                  onDeleteTransaction={handleDeleteTransaction}
+                  onBulkImport={handleBulkImport}
+                  onAddParticipant={handleAddParticipant}
+                  onUpdateParticipant={handleUpdateParticipant}
+                  onRemoveParticipant={handleRemoveParticipant}
+                  onSwitchTab={setActiveTab}
+                  onOpenReport={() => setIsReportOpen(true)}
                 />
               </motion.div>
             )}
 
-            {/* Tab 4: Final Settlement & Debt Simplification */}
+            {/* Tab 2: Final Settlement & Debt Simplification */}
             {activeTab === 'settle' && finances && (
               <motion.div
                 initial={{ opacity: 0 }}
                 animate={{ opacity: 1 }}
-                transition={{ duration: 0.2 }}
+                transition={{ duration: 0.15 }}
               >
                 <SettlementView
                   event={currentEvent}
@@ -329,6 +328,37 @@ export function App() {
                   finances={finances}
                   currency={currentEvent.currency || 'INR'}
                   onOpenReport={() => setIsReportOpen(true)}
+                />
+              </motion.div>
+            )}
+
+            {/* Tab 3: Visual Analytics Charts */}
+            {activeTab === 'charts' && finances && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.15 }}
+              >
+                <AnalyticsCharts
+                  finances={finances}
+                  currency={currentEvent.currency || 'INR'}
+                />
+              </motion.div>
+            )}
+
+            {/* Tab 4: Interactive Money Flow Graph */}
+            {activeTab === 'flow' && finances && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                transition={{ duration: 0.15 }}
+              >
+                <MoneyFlowGraph
+                  event={currentEvent}
+                  participants={currentEvent.participants || []}
+                  transactions={currentEvent.transactions || []}
+                  finances={finances}
+                  currency={currentEvent.currency || 'INR'}
                 />
               </motion.div>
             )}
@@ -341,7 +371,9 @@ export function App() {
             <div className="w-16 h-16 rounded-3xl bg-brand-500/10 text-brand-600 mx-auto flex items-center justify-center mb-4">
               <Coins className="w-8 h-8" />
             </div>
-            <h2 className="text-xl font-bold">No Event Selected</h2>
+            <h2 className="text-xl font-bold">
+              {loading ? 'Loading Pools...' : 'No Event Selected'}
+            </h2>
             <p className="text-sm text-slate-500 mt-1 mb-4">Create your first group pool or load sample trips.</p>
             <button
               onClick={() => setIsEventListOpen(true)}
@@ -354,7 +386,7 @@ export function App() {
       )}
 
       {/* Footer */}
-      <footer className="border-t border-slate-200/60 dark:border-slate-800/60 py-6 text-center text-xs text-slate-500 dark:text-slate-400">
+      <footer className="border-t border-slate-200/60 dark:border-slate-800/60 py-5 text-center text-xs text-slate-500 dark:text-slate-400">
         <div className="max-w-7xl mx-auto px-4 flex flex-col sm:flex-row items-center justify-between gap-2">
           <p>
             <strong className="text-slate-700 dark:text-slate-300">PoolSplit</strong> • Group Event & Trip Expense Pooling Engine
@@ -434,7 +466,7 @@ export function App() {
         <MobileBottomNav
           activeTab={activeTab}
           onTabChange={setActiveTab}
-          onOpenAddTransaction={() => setIsAddTxOpen(true)}
+          onQuickAddAction={handleMobileQuickAdd}
           onOpenReport={() => setIsReportOpen(true)}
           transactionCount={currentEvent?.transactions?.length || 0}
           settlementCount={finances?.settlements?.length || 0}

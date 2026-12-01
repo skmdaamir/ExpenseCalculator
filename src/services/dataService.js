@@ -382,6 +382,89 @@ export const dataService = {
   },
 
   /**
+   * Update an existing transaction inline (type, title, amount, category, payer, date, split_between)
+   */
+  async updateTransaction(eventId, txId, patch) {
+    const events = getLocalEvents();
+    let updatedTx = null;
+
+    const updatedEvents = events.map(evt => {
+      if (evt.id !== eventId) return evt;
+      return {
+        ...evt,
+        transactions: (evt.transactions || []).map(t => {
+          if (t.id !== txId) return t;
+          const merged = { ...t, ...patch };
+          if (patch.amount !== undefined) {
+            merged.amount = Number(patch.amount) || 0;
+          }
+          if (patch.quantity !== undefined) {
+            merged.quantity = Number(patch.quantity) || 1;
+          }
+          if (merged.type === 'pool_deposit') {
+            merged.split_between = [];
+            merged.splits = [];
+          } else if (patch.amount !== undefined || patch.split_between !== undefined || patch.type !== undefined) {
+            // Reset explicit splits so settlementEngine recalculates cleanly from split_between
+            merged.splits = [];
+          }
+          updatedTx = merged;
+          return merged;
+        })
+      };
+    });
+
+    saveLocalEvents(updatedEvents);
+
+    const supabase = getSupabaseClient();
+    if (supabase && updatedTx) {
+      try {
+        const dbPatch = {};
+        const allowedFields = ['type', 'title', 'category', 'amount', 'quantity', 'paid_by_id', 'manager_id', 'date', 'notes'];
+        allowedFields.forEach(field => {
+          if (patch[field] !== undefined) {
+            dbPatch[field] = updatedTx[field];
+          }
+        });
+
+        if (Object.keys(dbPatch).length > 0) {
+          await supabase.from('transactions').update(dbPatch).eq('id', txId);
+        }
+
+        // Sync splits if amount, type, or split_between changed
+        if (patch.amount !== undefined || patch.split_between !== undefined || patch.type !== undefined) {
+          await supabase.from('transaction_splits').delete().eq('transaction_id', txId);
+          if (updatedTx.type !== 'pool_deposit' && updatedTx.split_between?.length > 0) {
+            const share = updatedTx.amount / updatedTx.split_between.length;
+            const splitRows = updatedTx.split_between.map(pid => ({
+              transaction_id: txId,
+              participant_id: pid,
+              share_amount: share
+            }));
+            await supabase.from('transaction_splits').insert(splitRows);
+          }
+        }
+      } catch (err) {
+        console.warn('Supabase updateTransaction error:', err);
+      }
+    }
+
+    return updatedTx;
+  },
+
+  /**
+   * Bulk add multiple transactions (e.g. from Paste from Excel / CSV import)
+   */
+  async bulkAddTransactions(eventId, txList = []) {
+    const added = [];
+    for (const tx of txList) {
+      const created = await this.addTransaction(eventId, tx);
+      added.push(created);
+    }
+    return added;
+  },
+
+  /**
    * Delete a transaction
    */
   async deleteTransaction(eventId, txId) {

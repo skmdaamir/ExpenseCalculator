@@ -29,7 +29,11 @@ export const formatCurrency = (amount, currency = 'INR') => {
 
 export const formatDate = (dateString) => {
   if (!dateString) return '';
-  const d = new Date(dateString);
+  const normalized = /^\d{4}-\d{2}-\d{2}$/.test(dateString)
+    ? `${dateString}T00:00:00`
+    : dateString;
+  const d = new Date(normalized);
+  if (isNaN(d.getTime())) return String(dateString);
   return d.toLocaleDateString('en-IN', {
     day: 'numeric',
     month: 'short',
@@ -53,21 +57,24 @@ export const getCategoryMeta = (catId) => {
 
 export const TRANSACTION_TYPES = {
   pool_deposit: {
-    label: 'Pool Deposit',
+    label: 'Deposit to Pool',
+    shortLabel: 'Deposit',
     badge: 'Deposit to Pool',
     desc: 'Friend gives money to Manager to hold in pool',
     color: 'emerald',
     icon: 'ArrowDownLeft'
   },
   pool_expense: {
-    label: 'Pool Expense',
+    label: 'Paid from Pool',
+    shortLabel: 'From Pool',
     badge: 'Paid from Pool',
     desc: 'Manager spends from the collected pool on an item',
     color: 'blue',
     icon: 'Wallet'
   },
   direct_expense: {
-    label: 'Direct Expense',
+    label: 'Paid by Friend',
+    shortLabel: 'By Friend',
     badge: 'Paid by Friend',
     desc: 'Friend pays out of pocket directly for an item',
     color: 'violet',
