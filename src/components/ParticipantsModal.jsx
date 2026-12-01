@@ -127,7 +127,7 @@ export const ParticipantsModal = ({
                   </button>
 
                   {/* Remove Participant */}
-                  {participants.length > 2 && (
+                  {participants.length > 1 && (
                     <button
                       type="button"
                       onClick={() => onRemoveParticipant(p.id)}

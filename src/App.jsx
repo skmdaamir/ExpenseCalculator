@@ -16,9 +16,11 @@ import { EventListModal } from './components/EventListModal';
 import { SupabaseConfigModal } from './components/SupabaseConfigModal';
 import { ReportModal } from './components/ReportModal';
 import { MobileBottomNav } from './components/MobileBottomNav';
+import { Toast } from './components/Toast';
 
 import { dataService } from './services/dataService';
 import { calculateEventFinances } from './utils/settlementEngine';
+import { formatCurrency } from './utils/formatters';
 
 export function App() {
   const [events, setEvents] = useState([]);
@@ -29,6 +31,10 @@ export function App() {
   const [loading, setLoading] = useState(true);
 
   const quickAddInputRef = useRef(null);
+  const toastTimerRef = useRef(null);
+
+  // Toast feedback state
+  const [toast, setToast] = useState(null);
 
   // Modals state
   const [isAddTxOpen, setIsAddTxOpen] = useState(false);
@@ -99,6 +105,15 @@ export function App() {
     );
   }, [currentEvent]);
 
+  const showToast = (message, options = {}) => {
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    const id = Date.now();
+    setToast({ id, message, ...options });
+    toastTimerRef.current = setTimeout(() => {
+      setToast(curr => (curr?.id === id ? null : curr));
+    }, options.duration || (options.onUndo ? 6000 : 3500));
+  };
+
   // --- Handlers ---
   const handleSelectEvent = (id) => {
     setCurrentEventId(id);
@@ -136,6 +151,51 @@ export function App() {
       }
       return evt;
     }));
+    showToast(`Added "${added.name}" to group`);
+  };
+
+  const handleBulkAddParticipants = async (participantList) => {
+    if (!currentEvent || !participantList?.length) return;
+    const addedList = await dataService.bulkAddParticipants(currentEvent.id, participantList);
+    setEvents(prev => prev.map(evt => {
+      if (evt.id === currentEvent.id) {
+        return {
+          ...evt,
+          participants: [...(evt.participants || []), ...addedList]
+        };
+      }
+      return evt;
+    }));
+    showToast(`Added ${addedList.length} member${addedList.length > 1 ? 's' : ''} to group`);
+  };
+
+  const handleBulkCollectPool = async (memberIds, amountPerPerson, managerId) => {
+    if (!currentEvent || !memberIds?.length) return;
+    const today = new Date().toISOString().split('T')[0];
+    const txList = memberIds.map(pid => ({
+      type: 'pool_deposit',
+      title: 'Pool Contribution',
+      category: 'misc',
+      amount: amountPerPerson,
+      quantity: 1,
+      paid_by_id: pid,
+      manager_id: managerId,
+      date: today,
+      notes: 'Collected via Quick Pool Collect',
+      split_between: []
+    }));
+
+    const addedList = await dataService.bulkAddTransactions(currentEvent.id, txList);
+    setEvents(prev => prev.map(evt => {
+      if (evt.id === currentEvent.id) {
+        return {
+          ...evt,
+          transactions: [...addedList.slice().reverse(), ...(evt.transactions || [])]
+        };
+      }
+      return evt;
+    }));
+    showToast(`Collected ${formatCurrency(amountPerPerson, currentEvent.currency)} from ${memberIds.length} member${memberIds.length > 1 ? 's' : ''}`);
   };
 
   const handleUpdateParticipant = async (participantId, patch) => {
@@ -179,6 +239,7 @@ export function App() {
       }
       return evt;
     }));
+    showToast(`Saved "${added.title}" (${formatCurrency(added.amount, currentEvent.currency)})`);
     return added;
   };
 
@@ -210,10 +271,12 @@ export function App() {
       }
       return evt;
     }));
+    showToast(`Imported ${addedList.length} rows from Excel`);
   };
 
   const handleDeleteTransaction = async (txId) => {
     if (!currentEvent) return;
+    const deletedTx = (currentEvent.transactions || []).find(t => t.id === txId);
     await dataService.deleteTransaction(currentEvent.id, txId);
     setEvents(prev => prev.map(evt => {
       if (evt.id === currentEvent.id) {
@@ -224,6 +287,26 @@ export function App() {
       }
       return evt;
     }));
+
+    if (deletedTx) {
+      showToast(`Deleted "${deletedTx.title}"`, {
+        onUndo: () => {
+          handleAddTransaction({
+            type: deletedTx.type,
+            title: deletedTx.title,
+            category: deletedTx.category,
+            amount: deletedTx.amount,
+            quantity: deletedTx.quantity,
+            paid_by_id: deletedTx.paid_by_id,
+            manager_id: deletedTx.manager_id,
+            date: deletedTx.date,
+            notes: deletedTx.notes,
+            split_between: deletedTx.split_between || [],
+            splits: deletedTx.splits || []
+          });
+        }
+      });
+    }
   };
 
   const handleResetDemo = () => {
@@ -307,8 +390,10 @@ export function App() {
                   onDeleteTransaction={handleDeleteTransaction}
                   onBulkImport={handleBulkImport}
                   onAddParticipant={handleAddParticipant}
+                  onBulkAddParticipants={handleBulkAddParticipants}
                   onUpdateParticipant={handleUpdateParticipant}
                   onRemoveParticipant={handleRemoveParticipant}
+                  onBulkCollectPool={handleBulkCollectPool}
                   onSwitchTab={setActiveTab}
                   onOpenReport={() => setIsReportOpen(true)}
                 />
@@ -472,6 +557,9 @@ export function App() {
           settlementCount={finances?.settlements?.length || 0}
         />
       )}
+
+      {/* Enterprise Toast Notification with Undo */}
+      <Toast toast={toast} onDismiss={() => setToast(null)} />
 
     </div>
   );

@@ -1,41 +1,29 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  Plus,
   Trash2,
   Search,
   Download,
   FileText,
-  Check,
-  X,
   Copy,
   Users,
-  ShieldCheck,
   ArrowRight,
-  ArrowDownLeft,
-  Wallet,
-  CreditCard,
   Table,
   List,
   FileSpreadsheet,
-  UserPlus,
-  AlertCircle,
   CheckCircle2,
-  ChevronDown
+  ChevronDown,
+  ShieldCheck
 } from 'lucide-react';
 import { Card } from './UI/Card';
-import { Button } from './UI/Button';
+import { MemberStrip } from './MemberStrip';
+import { QuickExpenseComposer } from './QuickExpenseComposer';
 import { PasteExcelModal } from './PasteExcelModal';
 import {
   formatCurrency,
   formatDate,
   CATEGORIES,
-  getCategoryMeta,
-  CURRENCY_SYMBOLS
+  getCategoryMeta
 } from '../utils/formatters';
-
-const AVATAR_COLORS = [
-  '#0d9488', '#2563eb', '#f59e0b', '#ec4899', '#8b5cf6', '#10b981', '#06b6d4', '#e11d48'
-];
 
 export const ExcelSheetView = ({
   event,
@@ -49,8 +37,10 @@ export const ExcelSheetView = ({
   onDeleteTransaction,
   onBulkImport,
   onAddParticipant,
+  onBulkAddParticipants,
   onUpdateParticipant,
   onRemoveParticipant,
+  onBulkCollectPool,
   onSwitchTab,
   onOpenReport
 }) => {
@@ -61,61 +51,29 @@ export const ExcelSheetView = ({
   const participantMap = new Map(participants.map(p => [p.id, p]));
   const { participantsSummary = [], settlements = [] } = finances || {};
 
-  // --- Quick Add Row State ---
-  const [newType, setNewType] = useState('pool_expense');
-  const [newDate, setNewDate] = useState(today);
-  const [newTitle, setNewTitle] = useState('');
-  const [newCategory, setNewCategory] = useState('food');
-  const [newPaidById, setNewPaidById] = useState('');
-  const [newManagerId, setNewManagerId] = useState('');
-  const [newAmount, setNewAmount] = useState('');
-  const [newSplitBetween, setNewSplitBetween] = useState([]);
-  const [showQuickSplitPopover, setShowQuickSplitPopover] = useState(false);
-  const [quickError, setQuickError] = useState('');
-  const [justAddedId, setJustAddedId] = useState(null);
-
   // --- Filter & View State ---
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState('all');
   const [filterCategory, setFilterCategory] = useState('all');
+  const [selectedMemberFilter, setSelectedMemberFilter] = useState(null);
   const [mobileView, setMobileView] = useState('cards'); // 'cards' | 'grid'
   const [isPasteModalOpen, setIsPasteModalOpen] = useState(false);
 
-  // --- Inline Cell Editing State (Desktop Grid) ---
+  // --- Inline Cell Editing State ---
   const [editingCell, setEditingCell] = useState(null); // { txId, field }
   const [editValue, setEditValue] = useState('');
   const [activeSplitRowId, setActiveSplitRowId] = useState(null);
   const [expandedMobileTxId, setExpandedMobileTxId] = useState(null);
 
-  // --- Inline Member Add / Edit State ---
-  const [friendName, setFriendName] = useState('');
-  const [friendUpi, setFriendUpi] = useState('');
-  const [friendIsMgr, setFriendIsMgr] = useState(false);
-  const [editingMember, setEditingMember] = useState(null); // { id, field }
-  const [memberEditVal, setMemberEditVal] = useState('');
-
-  const internalInputRef = useRef(null);
-  const titleInputRef = quickAddInputRef || internalInputRef;
-  const splitContainerRef = useRef(null);
-
-  // Keep defaults aligned when event or participants change
   useEffect(() => {
-    setNewSplitBetween(participants.map(p => p.id));
-    setNewManagerId(defaultManager?.id || participants[0]?.id || '');
-    if (newType === 'pool_expense') {
-      setNewPaidById(defaultManager?.id || participants[0]?.id || '');
-    } else {
-      const firstFriend = participants.find(p => !p.is_manager) || participants[0];
-      setNewPaidById(firstFriend?.id || '');
-    }
-  }, [event?.id, participants.length]);
+    setSelectedMemberFilter(null);
+    setActiveSplitRowId(null);
+    setEditingCell(null);
+  }, [event?.id]);
 
-  // Close popovers on outside click
+  // Close split popovers on outside click
   useEffect(() => {
     const handleClickOutside = (e) => {
-      if (splitContainerRef.current && !splitContainerRef.current.contains(e.target)) {
-        setShowQuickSplitPopover(false);
-      }
       if (!e.target.closest('[data-split-popover]')) {
         setActiveSplitRowId(null);
       }
@@ -123,74 +81,6 @@ export const ExcelSheetView = ({
     document.addEventListener('mousedown', handleClickOutside);
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
-
-  const handleModeChange = (mode) => {
-    setNewType(mode);
-    setQuickError('');
-    if (mode === 'pool_expense') {
-      setNewPaidById(defaultManager?.id || participants[0]?.id || '');
-    } else {
-      const firstFriend = participants.find(p => !p.is_manager) || participants[0];
-      setNewPaidById(firstFriend?.id || '');
-    }
-  };
-
-  const toggleQuickSplit = (pid) => {
-    setNewSplitBetween(prev => {
-      if (prev.includes(pid)) {
-        if (prev.length === 1) return prev;
-        return prev.filter(id => id !== pid);
-      }
-      return [...prev, pid];
-    });
-  };
-
-  const handleQuickAdd = async (e) => {
-    e.preventDefault();
-    setQuickError('');
-
-    const numAmount = parseFloat(newAmount);
-    if (!numAmount || numAmount <= 0) {
-      setQuickError('Enter a valid amount');
-      return;
-    }
-
-    const effectiveTitle = newTitle.trim() || (newType === 'pool_deposit' ? 'Pool Deposit' : '');
-    if (!effectiveTitle) {
-      setQuickError('Enter an item name');
-      titleInputRef.current?.focus();
-      return;
-    }
-
-    const payerId = newPaidById || participants[0]?.id;
-    const mgrId = newManagerId || defaultManager?.id || payerId;
-
-    const txData = {
-      type: newType,
-      title: effectiveTitle,
-      category: newType === 'pool_deposit' ? 'misc' : newCategory,
-      amount: numAmount,
-      quantity: 1,
-      paid_by_id: payerId,
-      manager_id: newType === 'pool_deposit' ? mgrId : (newType === 'pool_expense' ? payerId : null),
-      date: newDate || today,
-      notes: '',
-      split_between: newType === 'pool_deposit'
-        ? []
-        : (newSplitBetween.length > 0 ? newSplitBetween : participants.map(p => p.id))
-    };
-
-    const created = await onAddTransaction(txData);
-    if (created?.id) {
-      setJustAddedId(created.id);
-      setTimeout(() => setJustAddedId(null), 1800);
-    }
-
-    setNewTitle('');
-    setNewAmount('');
-    setShowQuickSplitPopover(false);
-    titleInputRef.current?.focus();
-  };
 
   // --- Inline Cell Editing Handlers ---
   const startEditCell = (txId, field, initialVal) => {
@@ -216,10 +106,6 @@ export const ExcelSheetView = ({
       const num = parseFloat(editValue);
       if (num > 0 && num !== Number(tx.amount)) {
         onUpdateTransaction(txId, { amount: num });
-      }
-    } else if (field === 'notes') {
-      if (editValue.trim() !== (tx.notes || '')) {
-        onUpdateTransaction(txId, { notes: editValue.trim() });
       }
     }
     setEditingCell(null);
@@ -253,7 +139,7 @@ export const ExcelSheetView = ({
 
     let next;
     if (current.includes(pid)) {
-      if (current.length === 1) return; // keep at least 1
+      if (current.length === 1) return;
       next = current.filter(id => id !== pid);
     } else {
       next = [...current, pid];
@@ -272,7 +158,8 @@ export const ExcelSheetView = ({
       manager_id: tx.manager_id || null,
       date: tx.date || today,
       notes: tx.notes || '',
-      split_between: tx.type === 'pool_deposit' ? [] : (tx.split_between || participants.map(p => p.id))
+      split_between: tx.type === 'pool_deposit' ? [] : (tx.split_between || participants.map(p => p.id)),
+      splits: tx.type === 'pool_deposit' ? [] : (tx.splits || [])
     });
   };
 
@@ -287,7 +174,10 @@ export const ExcelSheetView = ({
       (tx.notes && tx.notes.toLowerCase().includes(q));
     const matchesType = filterType === 'all' || tx.type === filterType;
     const matchesCategory = filterCategory === 'all' || tx.category === filterCategory;
-    return matchesSearch && matchesType && matchesCategory;
+    const matchesMember = !selectedMemberFilter ||
+      tx.paid_by_id === selectedMemberFilter ||
+      (tx.split_between || []).includes(selectedMemberFilter);
+    return matchesSearch && matchesType && matchesCategory && matchesMember;
   });
 
   const filteredDepositSum = filteredTransactions
@@ -330,38 +220,11 @@ export const ExcelSheetView = ({
     URL.revokeObjectURL(url);
   };
 
-  // --- Member Quick Add & Inline Edit ---
-  const handleQuickAddFriend = (e) => {
-    e.preventDefault();
-    if (!friendName.trim()) return;
-    const color = AVATAR_COLORS[participants.length % AVATAR_COLORS.length];
-    onAddParticipant({
-      name: friendName.trim(),
-      upi_id: friendUpi.trim(),
-      is_manager: friendIsMgr,
-      color
-    });
-    setFriendName('');
-    setFriendUpi('');
-    setFriendIsMgr(false);
-  };
-
-  const commitMemberEdit = () => {
-    if (!editingMember) return;
-    const { id, field } = editingMember;
-    const member = participants.find(p => p.id === id);
-    if (member) {
-      if (field === 'name' && memberEditVal.trim() && memberEditVal.trim() !== member.name) {
-        onUpdateParticipant(id, { name: memberEditVal.trim() });
-      } else if (field === 'upi_id' && memberEditVal.trim() !== (member.upi_id || '')) {
-        onUpdateParticipant(id, { upi_id: memberEditVal.trim() });
-      }
-    }
-    setEditingMember(null);
-  };
-
   const getSplitSummaryLabel = (tx) => {
     if (tx.type === 'pool_deposit') return 'Pool Inflow';
+    if (Array.isArray(tx.splits) && tx.splits.length > 0) {
+      return `Custom (${tx.splits.length})`;
+    }
     const ids = tx.split_between?.length > 0 ? tx.split_between : participants.map(p => p.id);
     if (ids.length === participants.length) return `All (${participants.length})`;
     if (ids.length <= 2) {
@@ -371,10 +234,10 @@ export const ExcelSheetView = ({
   };
 
   return (
-    <div className="space-y-4 sm:space-y-5 mb-8">
+    <div className="space-y-4 mb-8">
 
-      {/* 1. LIVE "WHO PAYS WHOM" RESULT STRIP (Like Excel's Summary Formula Box) */}
-      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 sm:px-4 sm:py-3 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      {/* 1. LIVE "WHO PAYS WHOM" SETTLEMENT PREVIEW */}
+      <div className="rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 sm:px-4 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex items-center gap-2 flex-wrap min-w-0">
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1 flex-shrink-0">
             {settlements.length === 0 ? (
@@ -423,271 +286,35 @@ export const ExcelSheetView = ({
         </button>
       </div>
 
-      {/* 2. EXCEL-STYLE QUICK ENTRY ROW (Zero Modals!) */}
-      <Card className="border-2 border-brand-500/25 dark:border-brand-500/20 bg-white dark:bg-slate-900 shadow-sm overflow-visible">
-        <form onSubmit={handleQuickAdd} className="p-3 sm:p-4 space-y-3">
-          {/* Top Bar: Mode Pills + Keyboard Hint */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
-                + Add Row:
-              </span>
+      {/* 2. ENTERPRISE MEMBER STRIP (Inline Add, Batch Add, Role Toggle, Collect Pool) */}
+      <MemberStrip
+        eventId={event?.id}
+        participants={participants}
+        participantsSummary={participantsSummary}
+        currency={currency}
+        selectedMemberFilter={selectedMemberFilter}
+        onSelectMemberFilter={setSelectedMemberFilter}
+        onAddParticipant={onAddParticipant}
+        onBulkAddParticipants={onBulkAddParticipants}
+        onUpdateParticipant={onUpdateParticipant}
+        onRemoveParticipant={onRemoveParticipant}
+        onBulkCollectPool={onBulkCollectPool}
+      />
 
-              <button
-                type="button"
-                onClick={() => handleModeChange('pool_expense')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  newType === 'pool_expense'
-                    ? 'bg-blue-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                <span>Paid from Pool</span>
-              </button>
+      {/* 3. SMART EXPENSE COMPOSER (Auto-category, Math formulas, 1-click Pills, Equal/Custom Split) */}
+      <QuickExpenseComposer
+        eventId={event?.id}
+        participants={participants}
+        currency={currency}
+        quickAddInputRef={quickAddInputRef}
+        onAddTransaction={onAddTransaction}
+      />
 
-              <button
-                type="button"
-                onClick={() => handleModeChange('pool_deposit')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  newType === 'pool_deposit'
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <ArrowDownLeft className="w-3.5 h-3.5" />
-                <span>Deposit to Pool</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleModeChange('direct_expense')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 ${
-                  newType === 'direct_expense'
-                    ? 'bg-purple-600 text-white shadow-xs'
-                    : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
-                }`}
-              >
-                <CreditCard className="w-3.5 h-3.5" />
-                <span>Paid by Friend</span>
-              </button>
-            </div>
-
-            <span className="hidden lg:inline text-[11px] text-slate-400">
-              {newType === 'pool_deposit'
-                ? 'Friend gives cash/UPI to Pool Manager'
-                : newType === 'pool_expense'
-                ? 'Manager spends from collected pool'
-                : 'Friend pays directly from own pocket'}
-              {' • '}
-              <kbd className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono text-[10px]">
-                Enter
-              </kbd> to add
-            </span>
-          </div>
-
-          {/* Inline Spreadsheet Inputs Grid */}
-          <div className="grid grid-cols-12 gap-2 items-center">
-            {/* Date (2 cols on md+, 5 cols on mobile) */}
-            <div className="col-span-5 md:col-span-2">
-              <label className="block md:hidden text-[10px] font-semibold text-slate-400 mb-0.5">Date</label>
-              <input
-                type="date"
-                value={newDate}
-                onChange={(e) => setNewDate(e.target.value)}
-                title="Date"
-                className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/40"
-              />
-            </div>
-
-            {/* Item / Description (7 cols on mobile, 3 cols on md+) */}
-            <div className="col-span-7 md:col-span-3">
-              <label className="block md:hidden text-[10px] font-semibold text-slate-400 mb-0.5">
-                {newType === 'pool_deposit' ? 'Note (Optional)' : 'Item / Expense *'}
-              </label>
-              <input
-                ref={titleInputRef}
-                type="text"
-                placeholder={
-                  newType === 'pool_deposit'
-                    ? 'Pool Deposit (optional label)'
-                    : 'Item name (e.g. Dinner, Cab, Gift)'
-                }
-                value={newTitle}
-                onChange={(e) => {
-                  setNewTitle(e.target.value);
-                  setQuickError('');
-                }}
-                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-medium text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/40"
-              />
-            </div>
-
-            {/* Paid By (6 cols on mobile, 2 cols on md+) */}
-            <div className="col-span-6 md:col-span-2">
-              <label className="block md:hidden text-[10px] font-semibold text-slate-400 mb-0.5">
-                {newType === 'pool_deposit' ? 'From Friend' : 'Paid By'}
-              </label>
-              <select
-                value={newPaidById}
-                onChange={(e) => setNewPaidById(e.target.value)}
-                title={newType === 'pool_deposit' ? 'Depositing Friend' : 'Who Paid'}
-                className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/40"
-              >
-                {participants.map(p => (
-                  <option key={p.id} value={p.id}>
-                    {p.name.split(' ')[0]} {p.is_manager ? '(Mgr)' : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Category OR To Manager (6 cols on mobile, 2 cols on md+) */}
-            <div className="col-span-6 md:col-span-2">
-              {newType === 'pool_deposit' ? (
-                <>
-                  <label className="block md:hidden text-[10px] font-semibold text-slate-400 mb-0.5">To Manager</label>
-                  {managers.length > 1 ? (
-                    <select
-                      value={newManagerId}
-                      onChange={(e) => setNewManagerId(e.target.value)}
-                      className="w-full px-2.5 py-2 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-200 focus:outline-none"
-                    >
-                      {managers.map(m => (
-                        <option key={m.id} value={m.id}>To: {m.name.split(' ')[0]}</option>
-                      ))}
-                    </select>
-                  ) : (
-                    <div className="w-full px-2.5 py-2 bg-emerald-50/80 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/60 rounded-xl text-xs text-emerald-700 dark:text-emerald-300 font-semibold truncate">
-                      → {defaultManager?.name?.split(' ')[0] || 'Manager'} Pool
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <label className="block md:hidden text-[10px] font-semibold text-slate-400 mb-0.5">Category</label>
-                  <select
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value)}
-                    className="w-full px-2.5 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/40"
-                  >
-                    {CATEGORIES.map(c => (
-                      <option key={c.id} value={c.id}>{c.label}</option>
-                    ))}
-                  </select>
-                </>
-              )}
-            </div>
-
-            {/* Split Popover Trigger (5 cols on mobile, 1 col on md+ - or combined) */}
-            {newType !== 'pool_deposit' ? (
-              <div className="col-span-5 md:col-span-1 relative" ref={splitContainerRef}>
-                <label className="block md:hidden text-[10px] font-semibold text-slate-400 mb-0.5">Split</label>
-                <button
-                  type="button"
-                  onClick={() => setShowQuickSplitPopover(prev => !prev)}
-                  title="Choose who shares this expense"
-                  className="w-full px-2 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 flex items-center justify-between gap-1 hover:border-brand-500/60"
-                >
-                  <span className="truncate">
-                    {newSplitBetween.length === participants.length
-                      ? `All (${participants.length})`
-                      : `${newSplitBetween.length}/${participants.length}`}
-                  </span>
-                  <ChevronDown className="w-3 h-3 flex-shrink-0 text-slate-400" />
-                </button>
-
-                {showQuickSplitPopover && (
-                  <div className="absolute right-0 md:left-0 top-full mt-1.5 w-52 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-xl p-2.5 z-50">
-                    <div className="flex items-center justify-between pb-2 mb-1.5 border-b border-slate-100 dark:border-slate-800">
-                      <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300">Split Among</span>
-                      <button
-                        type="button"
-                        onClick={() => setNewSplitBetween(participants.map(p => p.id))}
-                        className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline"
-                      >
-                        Select All
-                      </button>
-                    </div>
-                    <div className="space-y-1 max-h-48 overflow-y-auto">
-                      {participants.map(p => {
-                        const checked = newSplitBetween.includes(p.id);
-                        return (
-                          <label
-                            key={p.id}
-                            className="flex items-center gap-2 px-2 py-1 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer text-xs"
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => toggleQuickSplit(p.id)}
-                              className="rounded text-brand-600 focus:ring-brand-500"
-                            />
-                            <span className="truncate text-slate-800 dark:text-slate-200 font-medium">
-                              {p.name}
-                            </span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="hidden md:block md:col-span-1 text-center text-[11px] text-slate-400 font-medium">
-                —
-              </div>
-            )}
-
-            {/* Amount & Submit Button */}
-            <div className={`${newType !== 'pool_deposit' ? 'col-span-7' : 'col-span-12'} md:col-span-2 flex items-end gap-1.5`}>
-              <div className="flex-1 min-w-0">
-                <label className="block md:hidden text-[10px] font-semibold text-slate-400 mb-0.5">Amount *</label>
-                <div className="relative">
-                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs font-bold">
-                    {CURRENCY_SYMBOLS[currency] || '₹'}
-                  </span>
-                  <input
-                    type="number"
-                    step="any"
-                    min="1"
-                    placeholder="Amount"
-                    value={newAmount}
-                    onChange={(e) => {
-                      setNewAmount(e.target.value);
-                      setQuickError('');
-                    }}
-                    className="w-full pl-6 pr-2 py-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl text-xs sm:text-sm font-bold text-right font-mono text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/40"
-                  />
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                size="sm"
-                variant="primary"
-                icon={Plus}
-                className="py-2 px-3 flex-shrink-0 shadow-sm"
-              >
-                Add
-              </Button>
-            </div>
-          </div>
-
-          {quickError && (
-            <p className="text-xs text-rose-600 dark:text-rose-400 flex items-center gap-1.5">
-              <AlertCircle className="w-3.5 h-3.5" />
-              <span>{quickError}</span>
-            </p>
-          )}
-        </form>
-      </Card>
-
-      {/* 3. SPREADSHEET LEDGER TABLE (Click any cell to edit inline!) */}
+      {/* 4. EDITABLE SPREADSHEET LEDGER TABLE */}
       <Card className="border border-slate-200 dark:border-slate-800 shadow-sm overflow-visible">
         {/* Toolbar */}
         <div className="p-3 sm:p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 bg-slate-50/70 dark:bg-slate-900/60 rounded-t-2xl">
           <div className="flex flex-wrap items-center gap-2">
-            {/* Search */}
             <div className="relative flex-1 sm:flex-none sm:w-52">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -699,7 +326,6 @@ export const ExcelSheetView = ({
               />
             </div>
 
-            {/* Type Filter Pills */}
             <div className="flex items-center bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-[11px] font-semibold">
               {[
                 { id: 'all', label: 'All' },
@@ -713,7 +339,7 @@ export const ExcelSheetView = ({
                   onClick={() => setFilterType(f.id)}
                   className={`px-2 py-1 rounded-md transition-all ${
                     filterType === f.id
-                      ? 'bg-white dark:bg-slate-700 text-brand-700 dark:text-brand-300 shadow-xs'
+                      ? 'bg-white dark:bg-slate-700 text-brand-700 dark:text-brand-300 shadow-sm'
                       : 'text-slate-600 dark:text-slate-400'
                   }`}
                 >
@@ -722,7 +348,6 @@ export const ExcelSheetView = ({
               ))}
             </div>
 
-            {/* Category Filter */}
             <select
               value={filterCategory}
               onChange={(e) => setFilterCategory(e.target.value)}
@@ -735,14 +360,12 @@ export const ExcelSheetView = ({
             </select>
           </div>
 
-          {/* Right Excel / Export / Mobile View Controls */}
           <div className="flex items-center justify-between lg:justify-end gap-2">
-            {/* Mobile View Toggle: Cards vs Grid Table */}
             <div className="flex md:hidden items-center bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg text-[11px] font-semibold">
               <button
                 type="button"
                 onClick={() => setMobileView('cards')}
-                className={`px-2 py-1 rounded-md flex items-center gap-1 ${mobileView === 'cards' ? 'bg-white dark:bg-slate-700 text-brand-600 shadow-xs' : 'text-slate-500'}`}
+                className={`px-2 py-1 rounded-md flex items-center gap-1 ${mobileView === 'cards' ? 'bg-white dark:bg-slate-700 text-brand-600 shadow-sm' : 'text-slate-500'}`}
               >
                 <List className="w-3 h-3" />
                 <span>Cards</span>
@@ -750,7 +373,7 @@ export const ExcelSheetView = ({
               <button
                 type="button"
                 onClick={() => setMobileView('grid')}
-                className={`px-2 py-1 rounded-md flex items-center gap-1 ${mobileView === 'grid' ? 'bg-white dark:bg-slate-700 text-brand-600 shadow-xs' : 'text-slate-500'}`}
+                className={`px-2 py-1 rounded-md flex items-center gap-1 ${mobileView === 'grid' ? 'bg-white dark:bg-slate-700 text-brand-600 shadow-sm' : 'text-slate-500'}`}
               >
                 <Table className="w-3 h-3" />
                 <span>Grid</span>
@@ -791,13 +414,12 @@ export const ExcelSheetView = ({
           </div>
         </div>
 
-        {/* Hint bar on desktop */}
         <div className="hidden md:flex items-center justify-between px-4 py-1.5 bg-slate-50/40 dark:bg-slate-900/30 border-b border-slate-100 dark:border-slate-800 text-[11px] text-slate-400">
-          <span>💡 Tip: Click any cell (Item, Amount, Type, Paid By, Date, Split) to edit directly like Excel.</span>
+          <span>Click any cell (Item, Amount, Type, Paid By, Date, Split) to edit directly.</span>
           <span>{filteredTransactions.length} rows</span>
         </div>
 
-        {/* DESKTOP SPREADSHEET TABLE (Also shown on mobile if Grid selected) */}
+        {/* DESKTOP SPREADSHEET TABLE */}
         <div className={`${mobileView === 'grid' ? 'block' : 'hidden md:block'} overflow-x-auto`}>
           <table className="w-full text-left text-xs border-collapse min-w-[820px]">
             <thead>
@@ -817,33 +439,26 @@ export const ExcelSheetView = ({
               {filteredTransactions.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center text-slate-400">
-                    No rows yet. Type in the "+ Add Row" bar above and press Enter!
+                    No matching rows. Add your first expense or deposit above!
                   </td>
                 </tr>
               ) : (
                 filteredTransactions.map((tx, idx) => {
                   const isTitleEditing = editingCell?.txId === tx.id && editingCell?.field === 'title';
                   const isAmountEditing = editingCell?.txId === tx.id && editingCell?.field === 'amount';
-                  const isJustAdded = justAddedId === tx.id;
                   const splitIds = tx.split_between?.length > 0
                     ? tx.split_between
                     : participants.map(p => p.id);
+                  const rowPayers = tx.type === 'pool_expense' && managers.length > 0
+                    ? managers
+                    : participants;
 
                   return (
-                    <tr
-                      key={tx.id}
-                      className={`group transition-colors ${
-                        isJustAdded
-                          ? 'bg-emerald-50 dark:bg-emerald-950/40'
-                          : 'hover:bg-brand-50/30 dark:hover:bg-slate-800/40'
-                      }`}
-                    >
-                      {/* # */}
+                    <tr key={tx.id} className="group hover:bg-brand-50/30 dark:hover:bg-slate-800/40 transition-colors">
                       <td className="py-2 px-3 text-center font-mono text-[11px] text-slate-400 border-r border-slate-100 dark:border-slate-800">
                         {idx + 1}
                       </td>
 
-                      {/* Date */}
                       <td className="py-1.5 px-2 border-r border-slate-100 dark:border-slate-800">
                         <input
                           type="date"
@@ -853,7 +468,6 @@ export const ExcelSheetView = ({
                         />
                       </td>
 
-                      {/* Type */}
                       <td className="py-1.5 px-2 border-r border-slate-100 dark:border-slate-800">
                         <select
                           value={tx.type}
@@ -872,7 +486,6 @@ export const ExcelSheetView = ({
                         </select>
                       </td>
 
-                      {/* Item / Title (Click to edit inline) */}
                       <td
                         onClick={() => !isTitleEditing && startEditCell(tx.id, 'title', tx.title)}
                         className="py-1.5 px-2.5 border-r border-slate-100 dark:border-slate-800 cursor-text"
@@ -904,7 +517,6 @@ export const ExcelSheetView = ({
                         )}
                       </td>
 
-                      {/* Category */}
                       <td className="py-1.5 px-2 border-r border-slate-100 dark:border-slate-800">
                         {tx.type === 'pool_deposit' ? (
                           <span className="px-2 text-slate-400 text-[11px]">Pool Inflow</span>
@@ -921,7 +533,6 @@ export const ExcelSheetView = ({
                         )}
                       </td>
 
-                      {/* Paid By */}
                       <td className="py-1.5 px-2 border-r border-slate-100 dark:border-slate-800">
                         <select
                           value={tx.paid_by_id}
@@ -931,7 +542,7 @@ export const ExcelSheetView = ({
                           })}
                           className="w-full bg-transparent hover:bg-white dark:hover:bg-slate-800 focus:bg-white dark:focus:bg-slate-800 px-1.5 py-1 rounded text-xs font-medium text-slate-800 dark:text-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500"
                         >
-                          {participants.map(p => (
+                          {rowPayers.map(p => (
                             <option key={p.id} value={p.id}>
                               {p.name.split(' ')[0]} {p.is_manager ? '(Mgr)' : ''}
                             </option>
@@ -939,7 +550,6 @@ export const ExcelSheetView = ({
                         </select>
                       </td>
 
-                      {/* Split Among */}
                       <td className="py-1.5 px-2 border-r border-slate-100 dark:border-slate-800 relative" data-split-popover>
                         {tx.type === 'pool_deposit' ? (
                           <span className="px-2 text-slate-400 text-[11px]">—</span>
@@ -957,7 +567,7 @@ export const ExcelSheetView = ({
                             {activeSplitRowId === tx.id && (
                               <div className="absolute right-0 top-full mt-1 w-48 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-2 z-50">
                                 <div className="flex items-center justify-between pb-1.5 mb-1 border-b border-slate-100 dark:border-slate-800">
-                                  <span className="text-[10px] font-bold text-slate-500 uppercase">Split Between</span>
+                                  <span className="text-[10px] font-bold text-slate-500 uppercase">Equal Split</span>
                                   <button
                                     type="button"
                                     onClick={() => onUpdateTransaction(tx.id, { split_between: participants.map(p => p.id) })}
@@ -988,7 +598,6 @@ export const ExcelSheetView = ({
                         )}
                       </td>
 
-                      {/* Amount (Click to edit inline) */}
                       <td
                         onClick={() => !isAmountEditing && startEditCell(tx.id, 'amount', tx.amount)}
                         className="py-1.5 px-2.5 text-right border-r border-slate-100 dark:border-slate-800 cursor-text font-mono"
@@ -1019,7 +628,6 @@ export const ExcelSheetView = ({
                         )}
                       </td>
 
-                      {/* Actions */}
                       <td className="py-1.5 px-2 text-center">
                         <div className="flex items-center justify-center gap-1">
                           <button
@@ -1046,7 +654,6 @@ export const ExcelSheetView = ({
               )}
             </tbody>
 
-            {/* Excel-style =SUM() Footer Row */}
             {filteredTransactions.length > 0 && (
               <tfoot>
                 <tr className="bg-slate-100 dark:bg-slate-800/90 font-bold border-t-2 border-slate-300 dark:border-slate-700 text-xs">
@@ -1068,11 +675,11 @@ export const ExcelSheetView = ({
           </table>
         </div>
 
-        {/* MOBILE TAP-FRIENDLY CARD LIST (When mobileView === 'cards') */}
+        {/* MOBILE CARD LIST */}
         <div className={`${mobileView === 'cards' ? 'md:hidden' : 'hidden'} divide-y divide-slate-100 dark:divide-slate-800`}>
           {filteredTransactions.length === 0 ? (
             <div className="py-10 text-center text-xs text-slate-400 px-4">
-              No rows yet. Use the "+ Add Row" bar right above!
+              No matching rows. Add your first expense or deposit above!
             </div>
           ) : (
             filteredTransactions.map((tx) => {
@@ -1080,6 +687,7 @@ export const ExcelSheetView = ({
               const catMeta = getCategoryMeta(tx.category);
               const isExpanded = expandedMobileTxId === tx.id;
               const splitIds = tx.split_between?.length > 0 ? tx.split_between : participants.map(p => p.id);
+              const rowPayers = tx.type === 'pool_expense' && managers.length > 0 ? managers : participants;
 
               return (
                 <div key={tx.id} className="p-3 bg-white dark:bg-slate-900">
@@ -1127,7 +735,6 @@ export const ExcelSheetView = ({
                     </div>
                   </div>
 
-                  {/* Inline Expanded Editor on Mobile */}
                   {isExpanded && (
                     <div className="mt-3 pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2.5">
                       <div className="grid grid-cols-2 gap-2">
@@ -1177,7 +784,7 @@ export const ExcelSheetView = ({
                           })}
                           className="px-2 py-1.5 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-[11px] text-slate-800 dark:text-slate-200"
                         >
-                          {participants.map(p => (
+                          {rowPayers.map(p => (
                             <option key={p.id} value={p.id}>{p.name.split(' ')[0]}</option>
                           ))}
                         </select>
@@ -1251,153 +858,75 @@ export const ExcelSheetView = ({
             })
           )}
 
-          {/* Mobile Total Bar */}
           {filteredTransactions.length > 0 && (
             <div className="p-3 bg-slate-100 dark:bg-slate-800/80 flex items-center justify-between text-xs font-bold">
               <span>Total ({filteredTransactions.length} rows)</span>
               <span className="font-mono">
-                Deposits: <span className="text-emerald-600">{formatCurrency(filteredDepositSum, currency)}</span> • Exp: <span className="text-blue-600">{formatCurrency(filteredExpenseSum, currency)}</span>
+                Dep: <span className="text-emerald-600">{formatCurrency(filteredDepositSum, currency)}</span> • Exp: <span className="text-blue-600">{formatCurrency(filteredExpenseSum, currency)}</span>
               </span>
             </div>
           )}
         </div>
       </Card>
 
-      {/* 4. MEMBER-WISE SUMMARY TABLE + INLINE "+ ADD FRIEND" ROW */}
+      {/* 5. MEMBER-WISE BALANCE PIVOT TABLE */}
       <Card className="border border-slate-200 dark:border-slate-800 shadow-sm overflow-hidden">
-        <div className="p-3.5 sm:p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-              <Users className="w-4 h-4 text-brand-600 dark:text-brand-400" />
-              Member-Wise Summary ({participants.length} Friends)
-            </h3>
-            <p className="text-[11px] text-slate-500 dark:text-slate-400">
-              Click Name or UPI to edit • Click Role badge to assign/remove Pool Manager
-            </p>
-          </div>
+        <div className="p-3 sm:p-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60 flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+            <Users className="w-4 h-4 text-brand-600 dark:text-brand-400" />
+            Member-Wise Summary Table
+          </h3>
+          <span className="text-[11px] text-slate-400">Live calculated totals</span>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse min-w-[700px]">
+          <table className="w-full text-left text-xs border-collapse min-w-[640px]">
             <thead>
               <tr className="bg-slate-100/80 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 font-bold border-b border-slate-200 dark:border-slate-700">
                 <th className="py-2.5 px-3 border-r border-slate-200/70 dark:border-slate-700/70">Friend Name</th>
                 <th className="py-2.5 px-3 border-r border-slate-200/70 dark:border-slate-700/70">Role</th>
-                <th className="py-2.5 px-3 border-r border-slate-200/70 dark:border-slate-700/70">UPI ID</th>
                 <th className="py-2.5 px-3 text-right border-r border-slate-200/70 dark:border-slate-700/70">Deposited</th>
                 <th className="py-2.5 px-3 text-right border-r border-slate-200/70 dark:border-slate-700/70">Paid Direct</th>
                 <th className="py-2.5 px-3 text-right border-r border-slate-200/70 dark:border-slate-700/70">Total Paid</th>
                 <th className="py-2.5 px-3 text-right border-r border-slate-200/70 dark:border-slate-700/70">Fair Share</th>
-                <th className="py-2.5 px-3 text-right border-r border-slate-200/70 dark:border-slate-700/70">Net Balance</th>
-                <th className="py-2.5 px-2 text-center w-12">Del</th>
+                <th className="py-2.5 px-3 text-right">Net Balance</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800">
               {participantsSummary.map((p) => {
-                const isEditingName = editingMember?.id === p.id && editingMember?.field === 'name';
-                const isEditingUpi = editingMember?.id === p.id && editingMember?.field === 'upi_id';
                 const isPlus = p.netBalance > 0.01;
                 const isMinus = p.netBalance < -0.01;
-
                 return (
                   <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                    {/* Name (Click to edit) */}
-                    <td
-                      onClick={() => {
-                        if (!isEditingName) {
-                          setEditingMember({ id: p.id, field: 'name' });
-                          setMemberEditVal(p.name);
-                        }
-                      }}
-                      className="py-2 px-3 border-r border-slate-100 dark:border-slate-800 cursor-text font-bold text-slate-900 dark:text-white"
-                    >
-                      {isEditingName ? (
-                        <input
-                          autoFocus
-                          type="text"
-                          value={memberEditVal}
-                          onChange={(e) => setMemberEditVal(e.target.value)}
-                          onBlur={commitMemberEdit}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitMemberEdit();
-                            if (e.key === 'Escape') setEditingMember(null);
-                          }}
-                          className="w-full px-2 py-0.5 bg-white dark:bg-slate-800 border border-brand-500 rounded text-xs"
-                        />
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          <span
-                            className="w-2.5 h-2.5 rounded-full flex-shrink-0"
-                            style={{ backgroundColor: p.color }}
-                          />
-                          <span>{p.name}</span>
-                        </div>
-                      )}
+                    <td className="py-2 px-3 border-r border-slate-100 dark:border-slate-800 font-bold text-slate-900 dark:text-white">
+                      <div className="flex items-center gap-2">
+                        <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ backgroundColor: p.color }} />
+                        <span>{p.name}</span>
+                      </div>
                     </td>
-
-                    {/* Role Toggle */}
                     <td className="py-2 px-3 border-r border-slate-100 dark:border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateParticipant(p.id, { is_manager: !p.isManager })}
-                        title="Click to toggle Pool Manager role"
-                        className={`px-2 py-0.5 rounded-md text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
-                          p.isManager
-                            ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300'
-                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 hover:bg-slate-200'
-                        }`}
-                      >
+                      <span className={`px-2 py-0.5 rounded-md text-[11px] font-bold inline-flex items-center gap-1 ${
+                        p.isManager
+                          ? 'bg-blue-100 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'
+                      }`}>
                         {p.isManager && <ShieldCheck className="w-3 h-3" />}
                         <span>{p.isManager ? 'Manager' : 'Friend'}</span>
-                      </button>
+                      </span>
                     </td>
-
-                    {/* UPI ID (Click to edit) */}
-                    <td
-                      onClick={() => {
-                        if (!isEditingUpi) {
-                          setEditingMember({ id: p.id, field: 'upi_id' });
-                          setMemberEditVal(p.upiId || '');
-                        }
-                      }}
-                      className="py-2 px-3 border-r border-slate-100 dark:border-slate-800 cursor-text font-mono text-[11px] text-slate-500"
-                    >
-                      {isEditingUpi ? (
-                        <input
-                          autoFocus
-                          type="text"
-                          placeholder="name@upi"
-                          value={memberEditVal}
-                          onChange={(e) => setMemberEditVal(e.target.value)}
-                          onBlur={commitMemberEdit}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') commitMemberEdit();
-                            if (e.key === 'Escape') setEditingMember(null);
-                          }}
-                          className="w-full px-2 py-0.5 bg-white dark:bg-slate-800 border border-brand-500 rounded text-xs"
-                        />
-                      ) : (
-                        <span>{p.upiId || <span className="text-slate-300 dark:text-slate-600 italic">+ Add UPI</span>}</span>
-                      )}
-                    </td>
-
                     <td className="py-2 px-3 text-right font-mono border-r border-slate-100 dark:border-slate-800">
                       {formatCurrency(p.poolDepositsMade, currency)}
                     </td>
-
                     <td className="py-2 px-3 text-right font-mono border-r border-slate-100 dark:border-slate-800">
                       {formatCurrency(p.directExpensesPaid, currency)}
                     </td>
-
                     <td className="py-2 px-3 text-right font-mono font-bold text-slate-900 dark:text-white border-r border-slate-100 dark:border-slate-800">
                       {formatCurrency(p.totalContributed, currency)}
                     </td>
-
                     <td className="py-2 px-3 text-right font-mono border-r border-slate-100 dark:border-slate-800">
                       {formatCurrency(p.totalExpenseShare, currency)}
                     </td>
-
-                    <td className="py-2 px-3 text-right font-mono font-bold border-r border-slate-100 dark:border-slate-800">
+                    <td className="py-2 px-3 text-right font-mono font-bold">
                       <span className={`px-1.5 py-0.5 rounded ${
                         isPlus
                           ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
@@ -1412,19 +941,6 @@ export const ExcelSheetView = ({
                           : formatCurrency(0, currency)}
                       </span>
                     </td>
-
-                    <td className="py-2 px-2 text-center">
-                      {participants.length > 2 && (
-                        <button
-                          type="button"
-                          onClick={() => onRemoveParticipant(p.id)}
-                          title="Remove Friend"
-                          className="p-1 text-slate-400 hover:text-rose-600 rounded"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </td>
                   </tr>
                 );
               })}
@@ -1432,7 +948,7 @@ export const ExcelSheetView = ({
             {participantsSummary.length > 0 && (
               <tfoot>
                 <tr className="bg-slate-100 dark:bg-slate-800/90 font-bold border-t-2 border-slate-300 dark:border-slate-700 text-xs">
-                  <td colSpan={3} className="py-2 px-3 text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-700">
+                  <td colSpan={2} className="py-2 px-3 text-slate-700 dark:text-slate-200 border-r border-slate-200 dark:border-slate-700">
                     TOTAL ({participantsSummary.length} Members)
                   </td>
                   <td className="py-2 px-3 text-right font-mono border-r border-slate-200 dark:border-slate-700">
@@ -1447,7 +963,7 @@ export const ExcelSheetView = ({
                   <td className="py-2 px-3 text-right font-mono border-r border-slate-200 dark:border-slate-700">
                     {formatCurrency(participantsSummary.reduce((s, p) => s + p.totalExpenseShare, 0), currency)}
                   </td>
-                  <td colSpan={2} className="py-2 px-3 text-right text-[10px] text-slate-400 font-normal">
+                  <td className="py-2 px-3 text-right text-[10px] text-slate-500 font-normal">
                     Cash w/ Mgr: {formatCurrency(finances?.remainingPoolCash || 0, currency)}
                   </td>
                 </tr>
@@ -1455,42 +971,6 @@ export const ExcelSheetView = ({
             )}
           </table>
         </div>
-
-        {/* Inline "+ Add Friend" Bar inside Member Summary */}
-        <form
-          onSubmit={handleQuickAddFriend}
-          className="p-3 bg-slate-50/70 dark:bg-slate-800/40 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center gap-2"
-        >
-          <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase mr-1">
-            + Add Friend:
-          </span>
-          <input
-            type="text"
-            placeholder="Friend Name *"
-            value={friendName}
-            onChange={(e) => setFriendName(e.target.value)}
-            className="flex-1 min-w-[140px] px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/40"
-          />
-          <input
-            type="text"
-            placeholder="UPI ID (optional)"
-            value={friendUpi}
-            onChange={(e) => setFriendUpi(e.target.value)}
-            className="w-36 sm:w-44 px-2.5 py-1.5 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-brand-500/40"
-          />
-          <label className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 cursor-pointer px-1">
-            <input
-              type="checkbox"
-              checked={friendIsMgr}
-              onChange={(e) => setFriendIsMgr(e.target.checked)}
-              className="rounded text-brand-600"
-            />
-            <span>Manager?</span>
-          </label>
-          <Button type="submit" size="sm" variant="secondary" icon={UserPlus}>
-            Add
-          </Button>
-        </form>
       </Card>
 
       {/* Paste from Excel Modal */}

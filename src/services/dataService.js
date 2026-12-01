@@ -254,6 +254,18 @@ export const dataService = {
   },
 
   /**
+   * Bulk add participants to an event
+   */
+  async bulkAddParticipants(eventId, participantList = []) {
+    const added = [];
+    for (const p of participantList) {
+      const created = await this.addParticipant(eventId, p);
+      added.push(created);
+    }
+    return added;
+  },
+
+  /**
    * Update participant details (e.g. toggle Manager role, edit UPI id)
    */
   async updateParticipant(eventId, participantId, patch) {
@@ -342,6 +354,7 @@ export const dataService = {
             quantity: newTx.quantity,
             paid_by_id: newTx.paid_by_id,
             manager_id: newTx.manager_id,
+            split_type: newTx.splits?.length > 0 ? 'custom' : 'equal',
             date: newTx.date,
             notes: newTx.notes
           })
@@ -351,15 +364,24 @@ export const dataService = {
         if (!error && createdTx) {
           newTx.id = createdTx.id;
 
-          // Insert splits if applicable
-          if (newTx.type !== 'pool_deposit' && newTx.split_between?.length > 0) {
-            const share = newTx.amount / newTx.split_between.length;
-            const splitRows = newTx.split_between.map(pid => ({
-              transaction_id: createdTx.id,
-              participant_id: pid,
-              share_amount: share
-            }));
-            await supabase.from('transaction_splits').insert(splitRows);
+          // Insert splits if applicable (prefer explicit custom splits, otherwise equal split_between)
+          if (newTx.type !== 'pool_deposit') {
+            if (newTx.splits?.length > 0) {
+              const splitRows = newTx.splits.map(s => ({
+                transaction_id: createdTx.id,
+                participant_id: s.participant_id,
+                share_amount: Number(s.share_amount) || 0
+              }));
+              await supabase.from('transaction_splits').insert(splitRows);
+            } else if (newTx.split_between?.length > 0) {
+              const share = newTx.amount / newTx.split_between.length;
+              const splitRows = newTx.split_between.map(pid => ({
+                transaction_id: createdTx.id,
+                participant_id: pid,
+                share_amount: share
+              }));
+              await supabase.from('transaction_splits').insert(splitRows);
+            }
           }
         }
       } catch (err) {
@@ -404,6 +426,9 @@ export const dataService = {
           if (merged.type === 'pool_deposit') {
             merged.split_between = [];
             merged.splits = [];
+          } else if (patch.splits !== undefined) {
+            merged.splits = patch.splits;
+            merged.split_between = patch.splits.map(s => s.participant_id);
           } else if (patch.amount !== undefined || patch.split_between !== undefined || patch.type !== undefined) {
             // Reset explicit splits so settlementEngine recalculates cleanly from split_between
             merged.splits = [];
@@ -426,22 +451,34 @@ export const dataService = {
             dbPatch[field] = updatedTx[field];
           }
         });
+        if (patch.splits !== undefined) {
+          dbPatch.split_type = patch.splits.length > 0 ? 'custom' : 'equal';
+        }
 
         if (Object.keys(dbPatch).length > 0) {
           await supabase.from('transactions').update(dbPatch).eq('id', txId);
         }
 
-        // Sync splits if amount, type, or split_between changed
-        if (patch.amount !== undefined || patch.split_between !== undefined || patch.type !== undefined) {
+        // Sync splits if amount, type, splits, or split_between changed
+        if (patch.amount !== undefined || patch.split_between !== undefined || patch.splits !== undefined || patch.type !== undefined) {
           await supabase.from('transaction_splits').delete().eq('transaction_id', txId);
-          if (updatedTx.type !== 'pool_deposit' && updatedTx.split_between?.length > 0) {
-            const share = updatedTx.amount / updatedTx.split_between.length;
-            const splitRows = updatedTx.split_between.map(pid => ({
-              transaction_id: txId,
-              participant_id: pid,
-              share_amount: share
-            }));
-            await supabase.from('transaction_splits').insert(splitRows);
+          if (updatedTx.type !== 'pool_deposit') {
+            if (updatedTx.splits?.length > 0) {
+              const splitRows = updatedTx.splits.map(s => ({
+                transaction_id: txId,
+                participant_id: s.participant_id,
+                share_amount: Number(s.share_amount) || 0
+              }));
+              await supabase.from('transaction_splits').insert(splitRows);
+            } else if (updatedTx.split_between?.length > 0) {
+              const share = updatedTx.amount / updatedTx.split_between.length;
+              const splitRows = updatedTx.split_between.map(pid => ({
+                transaction_id: txId,
+                participant_id: pid,
+                share_amount: share
+              }));
+              await supabase.from('transaction_splits').insert(splitRows);
+            }
           }
         }
       } catch (err) {
